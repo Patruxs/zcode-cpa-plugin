@@ -1000,3 +1000,55 @@ func TestResolveFullAccountEmail(t *testing.T) {
 		t.Fatalf("file name wrong: %q", full)
 	}
 }
+
+type roundTripFunc func(*http.Request) (*http.Response, error)
+
+func (f roundTripFunc) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
+
+// TestRefreshBackfillLabelNoDoubleSuffix: when login found no email
+// (Email == UserID), the host stores the login label "<base> — <user id>".
+// The refresh backfill must replace that suffix, not append a second one.
+func TestRefreshBackfillLabelNoDoubleSuffix(t *testing.T) {
+	previous := http.DefaultTransport
+	http.DefaultTransport = roundTripFunc(func(r *http.Request) (*http.Response, error) {
+		rec := httptest.NewRecorder()
+		if strings.HasSuffix(r.URL.Path, "/getCustomerInfo") {
+			_, _ = rec.WriteString(`{"code":200,"data":{"email":"ab****yz@example.com"}}`)
+		} else {
+			_, _ = rec.WriteString(`{}`)
+		}
+		return rec.Result(), nil
+	})
+	defer func() { http.DefaultTransport = previous }()
+
+	// What the host persists after login: StorageJSON overlaid with Metadata.
+	persist := func(storage []byte, meta map[string]any) []byte {
+		out := map[string]any{}
+		if err := json.Unmarshal(storage, &out); err != nil {
+			t.Fatalf("storage json: %v", err)
+		}
+		for k, v := range meta {
+			out[k] = v
+		}
+		raw, _ := json.Marshal(out)
+		return raw
+	}
+	cred := &Credential{Type: identifierZai, APIKey: "k1", Secret: "s1", UserID: "u1", Email: "u1", Label: "Z.AI Coding Plan"}
+	loginLabel := labelWithAccount(cred, cred.Email)
+	if loginLabel != "Z.AI Coding Plan — u1" {
+		t.Fatalf("login label wrong: %q", loginLabel)
+	}
+	stored := persist(cred.storageJSON(), map[string]any{"type": identifierZai, "label": loginLabel, "email": cred.Email})
+
+	for i := 0; i < 2; i++ {
+		resp := handleAuthRefresh(pluginapi.AuthRefreshRequest{AuthID: "zai/k1", StorageJSON: stored})
+		stored = persist(resp.Auth.StorageJSON, resp.Auth.Metadata)
+		got, err := parseCredential(stored)
+		if err != nil {
+			t.Fatalf("refresh %d: %v", i+1, err)
+		}
+		if got.Label != "Z.AI Coding Plan — ab****yz@example.com" || got.Email != "ab****yz@example.com" {
+			t.Fatalf("refresh %d: label=%q email=%q", i+1, got.Label, got.Email)
+		}
+	}
+}

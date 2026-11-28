@@ -130,11 +130,11 @@ func handleLoginPoll(req pluginapi.AuthLoginPollRequest) pluginapi.AuthLoginPoll
 		Provider:    st.Provider,
 		ID:          st.Provider + "/" + cred.APIKey,
 		FileName:    fileName,
-		Label:       fmt.Sprintf("%s — %s", credentialLabel(cred), display),
+		Label:       labelWithAccount(cred, display),
 		StorageJSON: cred.storageJSON(),
 		Metadata: map[string]any{
 			"type":  st.Provider,
-			"label": fmt.Sprintf("%s — %s", credentialLabel(cred), display),
+			"label": labelWithAccount(cred, display),
 			"email": display,
 		},
 	}
@@ -174,7 +174,7 @@ func handleAuthRefresh(req pluginapi.AuthRefreshRequest) pluginapi.AuthRefreshRe
 			}
 			if email := fetchAccountEmail(monitorHost, authForEmail); email != "" {
 				cred.Email = email
-				cred.Label = fmt.Sprintf("%s — %s", credentialLabel(cred), emailDisplayName(email))
+				cred.Label = labelWithAccount(cred, email)
 			}
 		}
 		rt.upsertCredential(cred)
@@ -229,14 +229,15 @@ func validateCredential(cred *Credential) bool {
 	return resp.StatusCode != http.StatusUnauthorized && resp.StatusCode != http.StatusForbidden
 }
 
-// emailDisplayName reduces a server-masked email to its local part
-// (du____st@gmail.com → du____st) — the distinguishable half.
-func emailDisplayName(email string) string {
-	email = strings.TrimSpace(email)
-	if idx := strings.Index(email, "@"); idx > 0 {
-		return email[:idx]
-	}
-	return email
+// labelSeparator joins the base label and the account ("Z.AI Coding Plan — a@b.c").
+const labelSeparator = " — "
+
+// labelWithAccount appends the account to the base label. The host merges the
+// login metadata label into the stored credential, so cred.Label may already
+// carry an account suffix; it is dropped instead of stacking a second one.
+func labelWithAccount(cred *Credential, account string) string {
+	base, _, _ := strings.Cut(credentialLabel(cred), labelSeparator)
+	return base + labelSeparator + account
 }
 
 // maxFileNameEmailLen keeps credential file names under the common 255-byte
