@@ -12,16 +12,35 @@ var chatAccountHosts = map[string]string{
 	identifierZaiCn: "https://zchat.z.ai",
 }
 
-func isFullEmail(v string) bool {
+// isAccountEmail accepts any non-guest address, including server-masked ones
+// (ab****yz@example.com).
+func isAccountEmail(v string) bool {
 	v = strings.TrimSpace(v)
 	at := strings.LastIndex(v, "@")
-	if at <= 0 || at == len(v)-1 {
-		return false
-	}
-	if strings.ContainsAny(v, "* \t\r\n") {
+	if at <= 0 || at == len(v)-1 || strings.ContainsAny(v, " \t\r\n") {
 		return false
 	}
 	return !strings.HasSuffix(strings.ToLower(v), "@guest.com")
+}
+
+func isFullEmail(v string) bool {
+	return isAccountEmail(v) && !strings.Contains(v, "*")
+}
+
+// pickAccountEmail chooses the credential email at login: the resolved full
+// address, else the resolver's value, else the (possibly masked) poll address,
+// and only then the resolver's user-id fallback.
+func pickAccountEmail(current, userID, full, poll string) string {
+	if full != "" {
+		return full
+	}
+	if current != "" && current != userID {
+		return current
+	}
+	if isAccountEmail(poll) {
+		return strings.TrimSpace(poll)
+	}
+	return current
 }
 
 func emailFromJWT(token string) string {

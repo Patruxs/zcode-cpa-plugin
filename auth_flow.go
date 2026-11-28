@@ -121,9 +121,7 @@ func handleLoginPoll(req pluginapi.AuthLoginPollRequest) pluginapi.AuthLoginPoll
 	}
 	cred.JWT = tokens.JWT
 	cred.CreatedAt = time.Now().UTC().Format(time.RFC3339)
-	if full := resolveFullAccountEmail(st.Provider, tokens); full != "" {
-		cred.Email = full
-	}
+	cred.Email = pickAccountEmail(cred.Email, cred.UserID, resolveFullAccountEmail(st.Provider, tokens), tokens.Email)
 	rt.upsertCredential(cred)
 
 	display := orDefault(cred.Email, shortID(cred.APIKey))
@@ -241,10 +239,19 @@ func emailDisplayName(email string) string {
 	return email
 }
 
+// maxFileNameEmailLen keeps credential file names under the common 255-byte
+// limit: the other components ("zcode-zai_cn-", "-<short id>", ".json") take
+// at most 31 bytes, and sanitizeFileNameToken output is ASCII.
+const maxFileNameEmailLen = 200
+
 func credentialFileName(provider string, cred *Credential) string {
 	parts := []string{"zcode", provider}
 	if email := strings.TrimSpace(cred.Email); email != "" && email != cred.UserID {
-		parts = append(parts, sanitizeFileNameToken(email))
+		token := sanitizeFileNameToken(email)
+		if len(token) > maxFileNameEmailLen {
+			token = token[:maxFileNameEmailLen]
+		}
+		parts = append(parts, token)
 	}
 	parts = append(parts, sanitizeFileNameToken(shortID(orDefault(cred.UserID, cred.APIKey))))
 	return strings.Join(parts, "-") + ".json"
