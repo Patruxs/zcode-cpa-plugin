@@ -1,0 +1,49 @@
+# Example CPA config fragment for the zcode provider plugin.
+# Merge this into your CLIProxyAPI config.yaml (v8 layout).
+
+plugins:
+  enabled: true
+  dir: "~/.cli-proxy-api/plugins"   # where zcode-v<ver>.so|.dylib lives (under <dir>/<GOOS>/<GOARCH>/)
+
+  configs:
+    zcode:
+      enabled: true
+      priority: 10
+
+      # Upstream plane:
+      #   - "coding-plan"  → api.z.ai / open.bigmodel.cn anthropic endpoints
+      #                      (GLM Coding Plan subscription, apiKey.secret auth)
+      #   - "start-plan"   → zcode.z.ai/api/v1/zcode-plan gateway
+      #                      (claimed trial plans, JWT auth)
+      plan: "coding-plan"
+
+      # ZCode desktop client version to impersonate (identity headers, signing,
+      # claim floor). Default "4.0.0". The identity defaults to a macOS desktop
+      # (darwin-x64, Europe/Berlin); override with the ZCODE_IDENTITY_PLATFORM /
+      # ZCODE_IDENTITY_ARCH / ZCODE_IDENTITY_RELEASE / ZCODE_CLIENT_TIMEZONE env vars.
+      app_version: "4.0.0"
+
+      # Stable UUIDv4 X-Device-Mid. Leave empty → auto-generated once and
+      # persisted to ~/.zcode-cpa-plugin/state.json.
+      device_mid: ""
+
+      # Client Request Signing V4 on the coding-plan plane (default true).
+      client_signing: true
+
+      # Auto-claim of trial/weekend plans (feeds the start-plan plane).
+      claim:
+        enabled: true
+        origin: "https://zcode.z.ai"
+        poll_interval_minutes: 5
+        cooldown_minutes: 10
+        plan_id: ""            # pin a specific plan id, empty = highest priority
+        language: "zh-CN"
+
+      # Aliyun captcha handling for the start-plan / claim planes.
+      captcha:
+        enabled: true
+        solver_path: ""        # default: ~/.zcode-cpa-plugin/captcha-solver, then PATH
+        timeout_ms: 45000      # one-solve budget
+        pool_size: 3           # background refill target (tokens live 90 s); the pool
+                               # only refills while the server requires captcha on chat
+                               # (skip_model_request=false)

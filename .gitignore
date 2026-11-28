@@ -1,0 +1,19 @@
+# build outputs
+/dist/
+*.so
+*.dylib
+*.dll
+*.h
+/zcode-cpa-plugin
+/tools/plugintest/plugintest
+/captcha-sidecar/captcha-solver*
+
+# third-party solver source, fetched by `make zcode-api`
+/zcode-api/
+
+# test
+coverage.out
+
+# machine-local state (never commit)
+state.json
+.DS_Store
