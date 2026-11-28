@@ -46,9 +46,7 @@ SOLVER_FILE="captcha-solver-${OS}-${BUNARCH}"
 if [ "$MODE" = release ]; then
   say "downloading release $TAG"
   TMP="$(mktemp -d)"
-  BASE="https://github.com/$(git config --get remote.origin.url 2>/dev/null | sed -E 's#.*github.com[:/]##; s#\.git$##')"
-  REPO="${ZCODE_PLUGIN_REPO:-$BASE}"
-  [ "$REPO" = "github.com" ] && REPO="YOUR_GITHUB_USER/zcode-cpa-plugin"
+  REPO="${ZCODE_PLUGIN_REPO:-duchm1606/zcode-cpa-plugin}"
   for f in "$PLUGIN_FILE" "$SOLVER_FILE" "checksums.txt"; do
     curl -fsSL -o "$TMP/$f" "https://github.com/$REPO/releases/download/$TAG/$f"
   done

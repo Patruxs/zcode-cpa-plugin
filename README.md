@@ -298,4 +298,8 @@ Layout:
 
 ## License
 
-Follows the upstream zcode-api approach; the upstream project is CC BY-NC-SA 4.0 (non-commercial) — keep this in mind when redistributing. This port is for personal, non-commercial use with **your own** subscription.
+[CC BY-NC-SA 4.0](LICENSE) — non-commercial use only, adaptations must carry the same license.
+
+This project adapts [TriDefender/zcode-api](https://github.com/TriDefender/zcode-api) (CC BY-NC-SA 4.0), and the ZCode 4.0.0 fingerprint follows [D3-vin/Zcode2Api](https://github.com/D3-vin/Zcode2Api) (Educational Use License). Attributions, changes and the upstream notices are in [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md). Every `captcha-solver` binary embeds zcode-api code.
+
+Not affiliated with, endorsed by, or sponsored by Z.AI, Zhipu AI or Alibaba Cloud. Using unofficial clients against the ZCode service may violate its terms and can get accounts restricted; use it with your own account and at your own risk.
