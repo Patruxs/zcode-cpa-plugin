@@ -312,22 +312,23 @@ func bucketFromBalance(b balanceEntry) pluginapi.QuotaBucket {
 	}
 }
 
+// startPlanTitle shows the latest balance expiry. Each expires_at is
+// normalized first (seconds or milliseconds) so mixed units compare correctly.
 func startPlanTitle(balances []balanceEntry) string {
-	latest := 0.0
+	var latest time.Time
 	for _, b := range balances {
-		if b.ExpiresAt != nil && *b.ExpiresAt > latest {
-			latest = *b.ExpiresAt
+		if b.ExpiresAt == nil {
+			continue
+		}
+		ends, err := time.Parse(time.RFC3339, normalizeResetTime(*b.ExpiresAt))
+		if err == nil && ends.After(latest) {
+			latest = ends
 		}
 	}
-	reset := normalizeResetTime(latest)
-	if reset == "" {
+	if latest.IsZero() {
 		return "Start Plan"
 	}
-	ends, err := time.Parse(time.RFC3339, reset)
-	if err != nil {
-		return "Start Plan"
-	}
-	return "Start Plan · ends " + ends.Format("2006-01-02 15:04") + " UTC"
+	return "Start Plan · ends " + latest.Format("2006-01-02 15:04") + " UTC"
 }
 
 func compactUnits(v float64) string {

@@ -675,6 +675,11 @@ func TestQuotaBucketFromBalance(t *testing.T) {
 	if title := startPlanTitle(nil); title != "Start Plan" {
 		t.Fatalf("plan title wrong: %q", title)
 	}
+	// Mixed units: 1.8e12 ms (2027-01-15) is earlier than 1.9e9 s (2030-03-17).
+	earlierMs, laterSec := 1.8e12, 1.9e9
+	if title := startPlanTitle([]balanceEntry{{ExpiresAt: &earlierMs}, {ExpiresAt: &laterSec}}); title != "Start Plan · ends 2030-03-17 17:46 UTC" {
+		t.Fatalf("mixed-unit plan title wrong: %q", title)
+	}
 }
 
 func TestCredentialFileName(t *testing.T) {
@@ -685,6 +690,27 @@ func TestCredentialFileName(t *testing.T) {
 	withoutEmail := credentialFileName(identifierZai, &Credential{Email: "u1", UserID: "u1", APIKey: "k1"})
 	if withoutEmail != "zcode-zai-u1.json" {
 		t.Fatalf("file name wrong: %q", withoutEmail)
+	}
+	longEmail := strings.Repeat("a", 64) + "@" + strings.Repeat("b", 185) + ".com"
+	long := credentialFileName(identifierZaiCn, &Credential{Email: longEmail, UserID: "0a1b2c3d-4e5f-4a6b-8c7d-9e0f1a2b3c4d", APIKey: "k1"})
+	if len(long) > 255 || !strings.HasSuffix(long, "-0a1b2c3d-4e5.json") {
+		t.Fatalf("long file name not bounded (%d bytes): %q", len(long), long)
+	}
+}
+
+func TestPickAccountEmail(t *testing.T) {
+	cases := []struct{ current, userID, full, poll, want string }{
+		{"ab****yz@example.com", "u1", "someone@example.com", "", "someone@example.com"},
+		{"ab****yz@example.com", "u1", "", "cd****wx@example.com", "ab****yz@example.com"},
+		{"u1", "u1", "", "ab****yz@example.com", "ab****yz@example.com"},
+		{"u1", "u1", "", "guest-1@guest.com", "u1"},
+		{"u1", "u1", "", "", "u1"},
+		{"", "", "", "ab****yz@example.com", "ab****yz@example.com"},
+	}
+	for _, c := range cases {
+		if got := pickAccountEmail(c.current, c.userID, c.full, c.poll); got != c.want {
+			t.Fatalf("pickAccountEmail(%q, %q, %q, %q) = %q, want %q", c.current, c.userID, c.full, c.poll, got, c.want)
+		}
 	}
 }
 
