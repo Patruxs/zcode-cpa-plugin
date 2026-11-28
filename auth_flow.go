@@ -121,11 +121,11 @@ func handleLoginPoll(req pluginapi.AuthLoginPollRequest) pluginapi.AuthLoginPoll
 	}
 	cred.JWT = tokens.JWT
 	cred.CreatedAt = time.Now().UTC().Format(time.RFC3339)
+	if full := resolveFullAccountEmail(st.Provider, tokens); full != "" {
+		cred.Email = full
+	}
 	rt.upsertCredential(cred)
 
-	// Human-identifiable profile name: the local part of the server-masked
-	// account email (du****st@gmail.com → du____st) so 20 accounts do not all
-	// look like zcode-zai-<keyhash>.json.
 	display := orDefault(cred.Email, shortID(cred.APIKey))
 	fileName := credentialFileName(st.Provider, cred)
 	auth := pluginapi.AuthData{

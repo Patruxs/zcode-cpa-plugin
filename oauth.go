@@ -53,6 +53,7 @@ type cliPollData struct {
 	Token  string `json:"token"`
 	User   struct {
 		UserID json.RawMessage `json:"user_id"`
+		Email  string          `json:"email"`
 	} `json:"user"`
 	Zai struct {
 		AccessToken string `json:"access_token"`
@@ -68,6 +69,7 @@ type OAuthFlowTokens struct {
 	AccessToken    string
 	JWT            string
 	UserID         string
+	Email          string
 	LinkedBigModel *struct {
 		CustomerID  string
 		AccessToken string
@@ -242,6 +244,7 @@ func pollLoginOnce(st *loginState) (*OAuthFlowTokens, bool, error) {
 	tokens := &OAuthFlowTokens{
 		AccessToken: data.Zai.AccessToken,
 		JWT:         data.Token,
+		Email:       strings.TrimSpace(data.User.Email),
 	}
 	if data.User.UserID != nil {
 		tokens.UserID = strings.TrimSpace(string(data.User.UserID))
