@@ -914,3 +914,63 @@ func TestGatewayEnvelopeErrorOn2xx(t *testing.T) {
 		}
 	}
 }
+
+func TestResolveFullAccountEmail(t *testing.T) {
+	for value, want := range map[string]bool{
+		"someone@example.com":   true,
+		"so****ne@example.com":  false,
+		"guest-123@guest.com":   false,
+		"0a1b2c3d-4e5f":         false,
+		"":                      false,
+		"trailing@":             false,
+		"with space@example.io": false,
+	} {
+		if got := isFullEmail(value); got != want {
+			t.Fatalf("isFullEmail(%q) = %v, want %v", value, got, want)
+		}
+	}
+
+	claims := base64.RawURLEncoding.EncodeToString([]byte(`{"id":"u1","email":"claim@example.com"}`))
+	token := "eyJhbGciOiJIUzI1NiJ9." + claims + ".sig"
+	if got := emailFromJWT(token); got != "claim@example.com" {
+		t.Fatalf("emailFromJWT = %q", got)
+	}
+	if got := emailFromJWT("opaque-token"); got != "" {
+		t.Fatalf("emailFromJWT on opaque token = %q", got)
+	}
+	if got := resolveFullAccountEmail(identifierZai, &OAuthFlowTokens{AccessToken: token}); got != "claim@example.com" {
+		t.Fatalf("claim email not used: %q", got)
+	}
+	if got := resolveFullAccountEmail(identifierZai, &OAuthFlowTokens{Email: "poll@example.com", AccessToken: token}); got != "poll@example.com" {
+		t.Fatalf("poll email not preferred: %q", got)
+	}
+
+	reply := `{"id":"u1","email":"remote@example.com"}`
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/api/v1/auths/" || r.Header.Get("Authorization") != "Bearer opaque-token" {
+			w.WriteHeader(http.StatusUnauthorized)
+			return
+		}
+		_, _ = w.Write([]byte(reply))
+	}))
+	defer server.Close()
+	previous := chatAccountHosts[identifierZai]
+	chatAccountHosts[identifierZai] = server.URL
+	defer func() { chatAccountHosts[identifierZai] = previous }()
+
+	if got := resolveFullAccountEmail(identifierZai, &OAuthFlowTokens{AccessToken: "opaque-token"}); got != "remote@example.com" {
+		t.Fatalf("chat email not resolved: %q", got)
+	}
+	if got := resolveFullAccountEmail(identifierZai, &OAuthFlowTokens{AccessToken: "rejected"}); got != "" {
+		t.Fatalf("rejected token yielded %q", got)
+	}
+	reply = `{"id":"g1","email":"guest-1795846735373@guest.com"}`
+	if got := resolveFullAccountEmail(identifierZai, &OAuthFlowTokens{AccessToken: "opaque-token"}); got != "" {
+		t.Fatalf("guest identity accepted: %q", got)
+	}
+
+	full := credentialFileName(identifierZai, &Credential{Email: "remote@example.com", UserID: "0a1b2c3d-4e5f-4a6b-8c7d-9e0f1a2b3c4d", APIKey: "k1"})
+	if full != "zcode-zai-remote@example.com-0a1b2c3d-4e5.json" {
+		t.Fatalf("file name wrong: %q", full)
+	}
+}
