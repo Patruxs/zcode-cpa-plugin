@@ -379,7 +379,7 @@ func resolveCodingPlanCredential(accessToken, provider, userID string, linkedBig
 			Secret: secret,
 			UserID: userID,
 			JWT:    "",
-			Email:  userID,
+			Email:  orDefault(fetchAccountEmail(zaiBizHost, authorization), userID),
 			Label:  "Z.AI Coding Plan",
 		}, nil
 	}
