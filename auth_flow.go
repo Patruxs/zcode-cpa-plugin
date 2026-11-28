@@ -126,8 +126,8 @@ func handleLoginPoll(req pluginapi.AuthLoginPollRequest) pluginapi.AuthLoginPoll
 	// Human-identifiable profile name: the local part of the server-masked
 	// account email (du****st@gmail.com → du____st) so 20 accounts do not all
 	// look like zcode-zai-<keyhash>.json.
-	display := emailDisplayName(orDefault(cred.Email, shortID(cred.APIKey)))
-	fileName := fmt.Sprintf("zcode-%s-%s.json", st.Provider, sanitizeFileNameToken(display))
+	display := orDefault(cred.Email, shortID(cred.APIKey))
+	fileName := credentialFileName(st.Provider, cred)
 	auth := pluginapi.AuthData{
 		Provider:    st.Provider,
 		ID:          st.Provider + "/" + cred.APIKey,
@@ -239,6 +239,15 @@ func emailDisplayName(email string) string {
 		return email[:idx]
 	}
 	return email
+}
+
+func credentialFileName(provider string, cred *Credential) string {
+	parts := []string{"zcode", provider}
+	if email := strings.TrimSpace(cred.Email); email != "" && email != cred.UserID {
+		parts = append(parts, sanitizeFileNameToken(email))
+	}
+	parts = append(parts, sanitizeFileNameToken(shortID(orDefault(cred.UserID, cred.APIKey))))
+	return strings.Join(parts, "-") + ".json"
 }
 
 func shortID(key string) string {

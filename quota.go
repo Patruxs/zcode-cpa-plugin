@@ -12,7 +12,9 @@ package main
 import (
 	"encoding/json"
 	"fmt"
+	"math"
 	"net/http"
+	"strconv"
 	"strings"
 	"time"
 
@@ -124,7 +126,7 @@ func quotaFetch(req pluginapi.QuotaFetchRequest) (pluginapi.QuotaFetchResponse, 
 				Value: remainingTotal,
 				Unit:  "credits",
 			})
-			resp.Subscription = &pluginapi.QuotaSubscription{Plan: "Start Plan"}
+			resp.Subscription = &pluginapi.QuotaSubscription{Plan: startPlanTitle(balances)}
 			return resp, nil
 		}
 	}
@@ -295,22 +297,48 @@ func bucketFromBalance(b balanceEntry) pluginapi.QuotaBucket {
 	remaining := 1.0
 	description := strings.TrimSpace(b.ShowName)
 	if description == "" {
-		description = "credits"
+		description = orDefault(b.UnitType, "credits")
 	}
 	if b.RemainingUnits != nil && b.TotalUnits != nil && *b.TotalUnits > 0 {
 		remaining = clamp01(*b.RemainingUnits / *b.TotalUnits)
-		description = fmt.Sprintf("%s: %.0f / %.0f %s remaining", description, *b.RemainingUnits, *b.TotalUnits, orDefault(b.UnitType, "credits"))
+		description = fmt.Sprintf("%s %s/%s", description, compactUnits(*b.RemainingUnits), compactUnits(*b.TotalUnits))
 	} else if b.RemainingUnits != nil {
-		description = fmt.Sprintf("%s: %.0f %s remaining", description, *b.RemainingUnits, orDefault(b.UnitType, "credits"))
-	}
-	reset := ""
-	if b.ExpiresAt != nil {
-		reset = normalizeResetTime(*b.ExpiresAt)
+		description = fmt.Sprintf("%s %s", description, compactUnits(*b.RemainingUnits))
 	}
 	return pluginapi.QuotaBucket{
 		Window:            orDefault(b.UnitType, "credits"),
 		RemainingFraction: remaining,
-		ResetTime:         reset,
 		Description:       description,
 	}
+}
+
+func startPlanTitle(balances []balanceEntry) string {
+	latest := 0.0
+	for _, b := range balances {
+		if b.ExpiresAt != nil && *b.ExpiresAt > latest {
+			latest = *b.ExpiresAt
+		}
+	}
+	reset := normalizeResetTime(latest)
+	if reset == "" {
+		return "Start Plan"
+	}
+	ends, err := time.Parse(time.RFC3339, reset)
+	if err != nil {
+		return "Start Plan"
+	}
+	return "Start Plan · ends " + ends.Format("2006-01-02 15:04") + " UTC"
+}
+
+func compactUnits(v float64) string {
+	abs := math.Abs(v)
+	for _, step := range []struct {
+		size   float64
+		suffix string
+	}{{1e9, "B"}, {1e6, "M"}, {1e3, "K"}} {
+		if abs >= step.size {
+			return strconv.FormatFloat(math.Round(v/step.size*10)/10, 'f', -1, 64) + step.suffix
+		}
+	}
+	return strconv.FormatFloat(math.Round(v), 'f', -1, 64)
 }

@@ -662,8 +662,29 @@ func TestQuotaBucketFromBalance(t *testing.T) {
 	if b.RemainingFraction != 0.3 {
 		t.Fatalf("balance fraction wrong: %v", b.RemainingFraction)
 	}
-	if b.Window != "token" || b.ResetTime == "" {
+	if b.Window != "token" || b.ResetTime != "" || b.Description != "Weekend Pack 30/100" {
 		t.Fatalf("balance bucket wrong: %+v", b)
+	}
+	big, bigTotal := 2.5e6, 3e6
+	if d := bucketFromBalance(balanceEntry{ShowName: "GLM-5.4", RemainingUnits: &big, TotalUnits: &bigTotal}).Description; d != "GLM-5.4 2.5M/3M" {
+		t.Fatalf("balance label wrong: %q", d)
+	}
+	if title := startPlanTitle([]balanceEntry{{ExpiresAt: &exp}}); title != "Start Plan · ends 2027-01-15 08:00 UTC" {
+		t.Fatalf("plan title wrong: %q", title)
+	}
+	if title := startPlanTitle(nil); title != "Start Plan" {
+		t.Fatalf("plan title wrong: %q", title)
+	}
+}
+
+func TestCredentialFileName(t *testing.T) {
+	withEmail := credentialFileName(identifierZai, &Credential{Email: "ab****yz@example.com", UserID: "0a1b2c3d-4e5f-4a6b-8c7d-9e0f1a2b3c4d", APIKey: "k1"})
+	if withEmail != "zcode-zai-ab____yz@example.com-0a1b2c3d-4e5.json" {
+		t.Fatalf("file name wrong: %q", withEmail)
+	}
+	withoutEmail := credentialFileName(identifierZai, &Credential{Email: "u1", UserID: "u1", APIKey: "k1"})
+	if withoutEmail != "zcode-zai-u1.json" {
+		t.Fatalf("file name wrong: %q", withoutEmail)
 	}
 }
 
