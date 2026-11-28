@@ -11,7 +11,6 @@
 #   CPA_USER   when run as root with --system-user <name>, installs into that user's home
 set -euo pipefail
 
-VERSION="${PLUGIN_VERSION:-0.1.0}"
 PLUGIN_ID="zcode"
 CPA_HOME="${CPA_HOME:-$HOME/.cli-proxy-api}"
 DEST_PARENT="${CPA_PLUGINS_DIR:-$CPA_HOME/plugins}"
@@ -31,6 +30,15 @@ else
   [ -d "$SRC" ] || die "not a directory: $SRC"
 fi
 
+# Release tags are v<version>; artifacts are named after the version.
+if [ -n "${PLUGIN_VERSION:-}" ]; then
+  VERSION="$PLUGIN_VERSION"
+elif [ "$MODE" = release ]; then
+  VERSION="${TAG#v}"
+else
+  VERSION=""   # detected from the artifact names in $SRC below
+fi
+
 OS="$(uname -s | tr '[:upper:]' '[:lower:]')"   # darwin | linux
 ARCH="$(uname -m)"
 case "$ARCH" in
@@ -40,6 +48,12 @@ case "$ARCH" in
 esac
 
 EXT="so"; [ "$OS" = darwin ] && EXT="dylib"
+if [ -z "$VERSION" ]; then
+  match="$(cd "$SRC" && ls ${PLUGIN_ID}-v*-${OS}-${GOARCH}.${EXT} 2>/dev/null | sort -V | tail -n 1)"
+  [ -n "$match" ] || die "no ${PLUGIN_ID}-v<version>-${OS}-${GOARCH}.${EXT} in $SRC"
+  VERSION="${match#${PLUGIN_ID}-v}"
+  VERSION="${VERSION%-${OS}-${GOARCH}.${EXT}}"
+fi
 PLUGIN_FILE="${PLUGIN_ID}-v${VERSION}-${OS}-${GOARCH}.${EXT}"
 SOLVER_FILE="captcha-solver-${OS}-${BUNARCH}"
 
@@ -60,8 +74,16 @@ fi
 # 1. plugin library
 PLUGIN_DIR="$DEST_PARENT/$OS/$GOARCH"
 mkdir -p "$PLUGIN_DIR"
-install -m 0755 "$SRC/$PLUGIN_FILE" "$PLUGIN_DIR/"
-say "plugin  → $PLUGIN_DIR/$PLUGIN_FILE"
+# CPA derives the plugin id and version from the file name
+# (<id>[-v<version>]<ext>), so drop the os/arch suffix of the artifact name.
+INSTALLED_FILE="${PLUGIN_ID}-v${VERSION}.${EXT}"
+install -m 0755 "$SRC/$PLUGIN_FILE" "$PLUGIN_DIR/$INSTALLED_FILE"
+say "plugin  → $PLUGIN_DIR/$INSTALLED_FILE"
+OTHERS="$(find "$PLUGIN_DIR" -maxdepth 1 -type f -name "${PLUGIN_ID}-v*.${EXT}" ! -name "$INSTALLED_FILE" 2>/dev/null || true)"
+if [ -n "$OTHERS" ]; then
+  printf '\033[1;33mWARN:\033[0m other %s builds in %s — CPA picks the highest version; remove the ones you do not want:\n%s\n' \
+    "$PLUGIN_ID" "$PLUGIN_DIR" "$OTHERS"
+fi
 
 # 2. captcha solver
 STATE_DIR="$HOME/.zcode-cpa-plugin"
