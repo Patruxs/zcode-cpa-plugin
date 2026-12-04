@@ -284,42 +284,69 @@ func (s *signingManager) setBypass(key string) {
 }
 
 // resolveParsedCredential returns the credential form to sign with. Bigmodel
-// family (incl. zai_cn) mints a project_access JWT from the raw OAuth token
-// (the apiKey form handshakes but its privateCipher can never be decrypted).
+// family (incl. zai_cn) always mints a project_access JWT from the raw OAuth
+// token; zai mints a project_access JWT from the stored biz token when no
+// static secret was obtained (e.g. api_keys/copy returned 403).
 func (s *signingManager) resolveParsedCredential(cred *Credential) *parsedSigningCredential {
 	direct := parseSigningCredentialForm(cred.credentialString())
 	if direct != nil && direct.HandshakeField == "accessToken" {
 		return direct
 	}
-	if cred.OAuthAccessToken == "" || providerFamily(cred.Type) != "bigmodel" {
+	family := providerFamily(cred.Type)
+	needPAT := cred.OAuthAccessToken != "" && (family == "bigmodel" || (family == "zai" && cred.Secret == ""))
+	if !needPAT {
 		return direct
 	}
 	now := time.Now()
-	if s.projJWT != nil && s.projJWT.credentialKey == cred.credentialString() && s.projJWT.expMs-5_000 > now.UnixMilli() {
-		if cached := parseSigningCredentialForm(s.projJWT.jwt); cached != nil {
+	s.mu.Lock()
+	cachedJWT := s.projJWT
+	negAt := s.mintNegAt
+	s.mu.Unlock()
+	if cachedJWT != nil && cachedJWT.credentialKey == cred.credentialString() && cachedJWT.expMs-5_000 > now.UnixMilli() {
+		if cached := parseSigningCredentialForm(cachedJWT.jwt); cached != nil {
 			return cached
 		}
+		s.mu.Lock()
 		s.projJWT = nil
+		s.mu.Unlock()
 	}
-	if now.Before(s.mintNegAt) {
+	if now.Before(negAt) {
 		return direct
 	}
-	minted := s.mintProjectJWT(cred.OAuthAccessToken, directAPIKeyID(cred))
+	minted := s.mintProjectJWT(family, cred.OAuthAccessToken, directAPIKeyID(cred))
 	if minted == nil {
+		s.mu.Lock()
 		s.mintNegAt = now.Add(mintFailureCooldown)
+		s.mu.Unlock()
 		return direct
 	}
 	parsed := parseSigningCredentialForm(minted.jwt)
 	if parsed == nil {
+		s.mu.Lock()
 		s.mintNegAt = now.Add(mintFailureCooldown)
+		s.mu.Unlock()
 		s.noteOnce("pt-parse", "minted project token failed strict parse — falling back to apiKey form")
 		return direct
 	}
 	minted.credentialKey = cred.credentialString()
+	s.mu.Lock()
 	s.projJWT = minted
 	// The private key is keyed to the previous secret — force a re-handshake.
 	s.invalidateAllStates()
+	s.mu.Unlock()
 	return parsed
+}
+
+// codingPlanAuthToken returns the wire credential for coding-plan requests:
+// when a zai credential has no static secret (api_keys/copy unavailable) but
+// carries a biz token, it resolves/mints a short-lived PAT.
+func (s *signingManager) codingPlanAuthToken(cred *Credential) string {
+	if s != nil && cred != nil && providerFamily(cred.Type) == "zai" && cred.Secret == "" && cred.OAuthAccessToken != "" {
+		if parsed := s.resolveParsedCredential(cred); parsed != nil && parsed.HandshakeField == "accessToken" {
+			return parsed.Secret
+		}
+	}
+	return cred.credentialString()
 }
 
 // invalidateAllStates drops every cached private key (project JWT rotated).
@@ -337,20 +364,27 @@ func directAPIKeyID(cred *Credential) string {
 	return strings.SplitN(cred.APIKey, ".", 2)[0]
 }
 
-// mintProjectJWT mirrors the 3.15.1 ProjectAccessTokenClient.
-func (s *signingManager) mintProjectJWT(oauthAccessToken, apiKeyID string) *projectJWT {
+// mintProjectJWT mirrors the 3.15.1+ ProjectAccessTokenClient for both
+// bigmodel (bigmodel.cn) and zai (api.z.ai).
+func (s *signingManager) mintProjectJWT(family, oauthAccessToken, apiKeyID string) *projectJWT {
 	if apiKeyID == "" {
 		s.noteOnce("pt-key", "project token mint skipped: credential has no apiKeyId segment")
 		return nil
 	}
 	bare := strings.TrimPrefix(oauthAccessToken, "Bearer ")
+	host := bigmodelBizHost
+	infoAuth := bare
+	if family == "zai" {
+		host = zaiBizHost
+		infoAuth = "Bearer " + bare
+	}
 	client := &http.Client{Timeout: 15 * time.Second}
 
-	req, err := http.NewRequest(http.MethodGet, "https://bigmodel.cn/api/biz/customer/getCustomerInfo", nil)
+	req, err := http.NewRequest(http.MethodGet, host+"/api/biz/customer/getCustomerInfo", nil)
 	if err != nil {
 		return nil
 	}
-	req.Header.Set("Authorization", bare)
+	req.Header.Set("Authorization", infoAuth)
 	req.Header.Set("Content-Type", "application/json")
 	resp, err := client.Do(req)
 	if err != nil {
@@ -413,8 +447,8 @@ func (s *signingManager) mintProjectJWT(oauthAccessToken, apiKeyID string) *proj
 		return nil
 	}
 
-	ptURL := fmt.Sprintf("https://bigmodel.cn/api/biz/v1/organization/%s/projects/%s/api_keys/%s/access_tokens",
-		org.OrganizationID, project.ProjectID, apiKeyID)
+	ptURL := fmt.Sprintf("%s/api/biz/v1/organization/%s/projects/%s/api_keys/%s/access_tokens",
+		host, org.OrganizationID, project.ProjectID, apiKeyID)
 	body := mustJSON(map[string]string{"clientType": "zcode", "clientVersion": s.appVer})
 	req2, err := http.NewRequest(http.MethodPost, ptURL, strings.NewReader(string(body)))
 	if err != nil {

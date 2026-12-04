@@ -1052,3 +1052,110 @@ func TestRefreshBackfillLabelNoDoubleSuffix(t *testing.T) {
 		}
 	}
 }
+
+func TestResolveZaiCredentialAllowsCopy403(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/api/auth/z/login":
+			w.WriteHeader(http.StatusOK)
+			_, _ = w.Write([]byte(`{"data":{"access_token":"biz-tok-123"}}`))
+		case "/api/biz/customer/getCustomerInfo":
+			if r.Header.Get("Authorization") != "Bearer biz-tok-123" {
+				w.WriteHeader(http.StatusUnauthorized)
+				return
+			}
+			w.WriteHeader(http.StatusOK)
+			_, _ = w.Write([]byte(`{"code":200,"data":{"email":"du****ng@gmail.com","organizations":[{"organizationId":"org-1","organizationName":"默认机构","projects":[{"projectId":"proj-1","projectName":"默认项目","projectType":1}]}]}}`))
+		case "/api/biz/v1/organization/org-1/projects/proj-1/api_keys":
+			w.WriteHeader(http.StatusOK)
+			_, _ = w.Write([]byte(`{"code":200,"data":[{"name":"zcode-api-key","apiKey":"3fd588f19a8b4a7a9e98d1b6a808d326"}]}`))
+		case "/api/biz/v1/organization/org-1/projects/proj-1/api_keys/copy/3fd588f19a8b4a7a9e98d1b6a808d326":
+			w.WriteHeader(http.StatusForbidden)
+			_, _ = w.Write([]byte(`{"code":403,"msg":"copy secret disabled"}`))
+		default:
+			w.WriteHeader(http.StatusNotFound)
+		}
+	}))
+	defer srv.Close()
+
+	prev := zaiBizHost
+	zaiBizHost = srv.URL
+	defer func() { zaiBizHost = prev }()
+
+	cred, err := resolveCodingPlanCredential("oauth-tok", identifierZai, "uid-1", nil)
+	if err != nil {
+		t.Fatalf("expected resolveCodingPlanCredential to tolerate api_keys/copy 403, got err: %v", err)
+	}
+	if cred.APIKey != "3fd588f19a8b4a7a9e98d1b6a808d326" {
+		t.Fatalf("unexpected api key: %q", cred.APIKey)
+	}
+	if cred.Secret != "" {
+		t.Fatalf("expected empty secret on 403 copy, got %q", cred.Secret)
+	}
+	if cred.OAuthAccessToken != "biz-tok-123" {
+		t.Fatalf("expected stored biz token, got %q", cred.OAuthAccessToken)
+	}
+	if cred.Email != "du****ng@gmail.com" {
+		t.Fatalf("expected account email, got %q", cred.Email)
+	}
+}
+
+func TestRequestBizApiIncludesBodyOn403(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusForbidden)
+		_, _ = w.Write([]byte(`{"code":403,"msg":"forbidden_by_policy"}`))
+	}))
+	defer srv.Close()
+
+	_, err := requestBizApi(srv.URL+"/test", "Bearer tok", http.MethodGet, nil)
+	if err == nil {
+		t.Fatal("expected error")
+	}
+	if !strings.Contains(err.Error(), "HTTP 403") || !strings.Contains(err.Error(), "forbidden_by_policy") {
+		t.Fatalf("expected HTTP 403 and body snippet in error, got: %v", err)
+	}
+}
+
+func TestZaiPATMintWhenSecretMissing(t *testing.T) {
+	header := base64.RawURLEncoding.EncodeToString([]byte(`{"alg":"HS256","sign_type":"SIGN"}`))
+	payload := base64.RawURLEncoding.EncodeToString([]byte(fmt.Sprintf(`{"token_use":"project_access","api_key":"key-123","exp":%d}`, time.Now().Add(time.Hour).Unix())))
+	fakePAT := header + "." + payload + ".sig"
+
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/api/biz/customer/getCustomerInfo":
+			if r.Header.Get("Authorization") != "Bearer biz-tok-123" {
+				w.WriteHeader(http.StatusUnauthorized)
+				return
+			}
+			w.WriteHeader(http.StatusOK)
+			_, _ = w.Write([]byte(`{"code":200,"data":{"organizations":[{"organizationId":"org-1","organizationName":"默认机构","projects":[{"projectId":"proj-1","projectName":"默认项目","projectType":1}]}]}}`))
+		case "/api/biz/v1/organization/org-1/projects/proj-1/api_keys/key-123/access_tokens":
+			if r.Method != http.MethodPost || r.Header.Get("Authorization") != "Bearer biz-tok-123" {
+				w.WriteHeader(http.StatusUnauthorized)
+				return
+			}
+			w.WriteHeader(http.StatusOK)
+			_, _ = w.Write([]byte(`{"code":200,"data":{"accessToken":"` + fakePAT + `"}}`))
+		default:
+			w.WriteHeader(http.StatusNotFound)
+		}
+	}))
+	defer srv.Close()
+
+	prev := zaiBizHost
+	zaiBizHost = srv.URL
+	defer func() { zaiBizHost = prev }()
+
+	sm := newSigningManager(true, "4.0.0")
+	cred := &Credential{
+		Type:             identifierZai,
+		APIKey:           "key-123",
+		Secret:           "",
+		OAuthAccessToken: "biz-tok-123",
+	}
+	got := sm.codingPlanAuthToken(cred)
+	if got != fakePAT {
+		t.Fatalf("expected minted PAT %q, got %q", fakePAT, got)
+	}
+}

@@ -117,7 +117,21 @@ func handleLoginPoll(req pluginapi.AuthLoginPollRequest) pluginapi.AuthLoginPoll
 
 	cred, err := resolveCodingPlanCredential(tokens.AccessToken, st.Provider, tokens.UserID, tokens.LinkedBigModel)
 	if err != nil {
-		return pluginapi.AuthLoginPollResponse{Status: pluginapi.AuthLoginStatusError, Message: err.Error()}
+		hostLog("warn", "zcode plugin: coding-plan credential resolution failed: "+err.Error(), map[string]any{"provider": st.Provider})
+		if rt.config().Plan == "start-plan" && tokens.JWT != "" {
+			// Start-plan authenticates solely with the ZCode JWT from the OAuth
+			// poll (mirroring Zcode2Api where API-key exchange is best-effort).
+			fallbackID := orDefault(tokens.UserID, shortID(tokens.JWT))
+			cred = &Credential{
+				Type:   st.Provider,
+				APIKey: fallbackID,
+				UserID: tokens.UserID,
+				Email:  orDefault(tokens.Email, tokens.UserID),
+				Label:  credentialLabel(&Credential{Type: st.Provider}),
+			}
+		} else {
+			return pluginapi.AuthLoginPollResponse{Status: pluginapi.AuthLoginStatusError, Message: err.Error()}
+		}
 	}
 	cred.JWT = tokens.JWT
 	cred.CreatedAt = time.Now().UTC().Format(time.RFC3339)
@@ -207,8 +221,19 @@ func handleAuthRefresh(req pluginapi.AuthRefreshRequest) pluginapi.AuthRefreshRe
 	}
 }
 
-// validateCredential probes the quota/monitor plane (cheap, unsigned).
+// validateCredential probes the appropriate plane (start-plan billing balance
+// with JWT, or coding-plan quota/monitor plane).
 func validateCredential(cred *Credential) bool {
+	if cred.planType(rt.config().Plan) == "start-plan" && cred.JWT != "" {
+		_, err := fetchBalanceEntries(rt.config(), cred.JWT)
+		if err == nil {
+			return true
+		}
+		// Only treat explicit auth rejection as invalid; transient errors keep
+		// the credential alive.
+		msg := strings.ToLower(err.Error())
+		return !strings.Contains(msg, "http 401") && !strings.Contains(msg, "http 403")
+	}
 	monitorHost := zaiBizHost
 	if providerFamily(cred.Type) == "bigmodel" {
 		monitorHost = "https://open.bigmodel.cn"

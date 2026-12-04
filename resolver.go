@@ -22,9 +22,12 @@ const (
 	zaiAPIKeyTagName  = "zcode-api-key"
 	defaultOrgMarker  = "默认机构"
 	defaultProjMarker = "默认项目"
-	zaiBizHost        = "https://api.z.ai"
-	bigmodelBizHost   = "https://bigmodel.cn"
 	resolverTimeout   = 20 * time.Second
+)
+
+var (
+	zaiBizHost      = "https://api.z.ai"
+	bigmodelBizHost = "https://bigmodel.cn"
 )
 
 type bizEnvelope struct {
@@ -57,6 +60,10 @@ func requestBizApi(url, authorization string, method string, body []byte) (json.
 	defer resp.Body.Close()
 	raw := readAllLimited(resp.Body, 4<<20)
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+		snippet := strings.TrimSpace(truncate(string(raw), 200))
+		if snippet != "" {
+			return nil, fmt.Errorf("biz api %s failed: HTTP %d: %s", url, resp.StatusCode, snippet)
+		}
 		return nil, fmt.Errorf("biz api %s failed: HTTP %d", url, resp.StatusCode)
 	}
 	var env bizEnvelope
@@ -366,21 +373,25 @@ func resolveCodingPlanCredential(accessToken, provider, userID string, linkedBig
 		if err != nil {
 			return nil, err
 		}
+		// api_keys/copy is deprecated/restricted on Z.AI (returns HTTP 403 on
+		// OAuth biz tokens since the Project Access Token migration). Treat
+		// secret retrieval as best-effort, persist the biz token for PAT
+		// minting on coding-plan, and let start-plan run with the poll JWT.
 		secret, err := getSecretKey(zaiBizHost, authorization, op.OrgID, op.ProjID, apiKey)
 		if err != nil {
-			return nil, err
+			hostLog("warn", "zcode plugin: zai api_keys/copy failed, continuing without static secret: "+err.Error(), map[string]any{"provider": provider})
+			secret = ""
 		}
-		if secret == "" {
-			return nil, fmt.Errorf("zai api key copy response is missing secretKey")
-		}
+		email := fetchAccountEmail(zaiBizHost, authorization)
 		return &Credential{
-			Type:   identifierZai,
-			APIKey: apiKey,
-			Secret: secret,
-			UserID: userID,
-			JWT:    "",
-			Email:  orDefault(fetchAccountEmail(zaiBizHost, authorization), userID),
-			Label:  "Z.AI Coding Plan",
+			Type:             identifierZai,
+			APIKey:           apiKey,
+			Secret:           secret,
+			OAuthAccessToken: bizToken,
+			UserID:           userID,
+			JWT:              "",
+			Email:            orDefault(email, userID),
+			Label:            "Z.AI Coding Plan",
 		}, nil
 	}
 

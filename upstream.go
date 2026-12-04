@@ -68,7 +68,6 @@ func buildBaseHeaderPairs(cred *Credential, plan, sessionID string, clientHeader
 	pairs = append(pairs, buildTraceHeaders(sessionID)...)
 
 	// auth headers
-	credStr := cred.credentialString()
 	switch {
 	case plan == "start-plan":
 		pairs = append(pairs,
@@ -77,6 +76,10 @@ func buildBaseHeaderPairs(cred *Credential, plan, sessionID string, clientHeader
 			[2]string{"anthropic-version", anthropicVersionHeader},
 		)
 	default:
+		credStr := cred.credentialString()
+		if signer := rt.signerFor(); signer != nil {
+			credStr = signer.codingPlanAuthToken(cred)
+		}
 		pairs = append(pairs,
 			[2]string{"x-api-key", credStr},
 			[2]string{"Authorization", "Bearer " + credStr},
